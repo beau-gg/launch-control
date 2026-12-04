@@ -15,7 +15,7 @@ from .patch import render_patch
 STAGES = [
     ("range_safety", "Range Safety", "GitGuardian ggshield scans every new commit for secrets"),
     ("systems_check", "Systems Check", "Unit tests"),
-    ("liftoff", "Liftoff", "Build the mission page (and deploy it, on main)"),
+    ("liftoff", "Liftoff", "Build the mission page (deployed to GitHub Pages after merge to main)"),
 ]
 
 # GitHub job results -> launch-speak.
@@ -40,13 +40,21 @@ def overall(results: dict[str, str]) -> str:
     return "HOLD"
 
 
-def summary_markdown(mission: Mission, results: dict[str, str]) -> str:
+def summary_markdown(mission: Mission, results: dict[str, str], event: str | None = None) -> str:
+    """event: the GitHub event name. Defaults to GITHUB_EVENT_NAME (set by GitHub Actions)."""
+    if event is None:
+        event = os.environ.get("GITHUB_EVENT_NAME", "")
     verdict = overall(results)
+    # On a pull request nothing is deployed yet, so an all-GO run is "cleared", not "liftoff".
+    cleared = verdict == "LIFTOFF" and event == "pull_request"
     headline = {
         "LIFTOFF": "# 🚀 LIFTOFF — {name}",
         "SCRUBBED": "# 🛑 SCRUBBED — {name}",
         "HOLD": "# ⏸️ HOLD — {name}",
-    }[verdict].format(name=mission.name)
+    }[verdict]
+    if cleared:
+        headline = "# 🟢 CLEARED FOR LAUNCH — {name}"
+    headline = headline.format(name=mission.name)
 
     lines = [headline, "", f"**Mission** `{mission.callsign}` · **commit** `{mission.short_seed}`", ""]
     lines += ["| T-minus | Station | Call | Job |", "|---|---|---|---|"]
@@ -66,6 +74,8 @@ def summary_markdown(mission: Mission, results: dict[str, str]) -> str:
             "> and Range Safety scans every commit in the pull request. Rotate the secret, then",
             "> rewrite the branch so the leaking commit is gone.",
         ]
+    elif cleared:
+        lines.append("> Every station is GO. Merge the pull request to launch: the deploy to GitHub Pages runs on main.")
     elif verdict == "LIFTOFF":
         lines.append("> Every station is GO. No secrets left the pad. 🧑‍🚀")
     else:

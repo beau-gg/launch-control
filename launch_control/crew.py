@@ -1,7 +1,7 @@
 """The flight crew shown on the mission page.
 
-Demo beat 1 ("a clean launch"): ask the audience for a name, add it here,
-open a pull request, and watch it fly.
+Scenario 1 ("a clean launch"): add a name here, open a pull request,
+merge it, and the name appears on the mission page.
 """
 
 CREW = [

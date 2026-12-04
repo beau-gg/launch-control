@@ -38,3 +38,12 @@ def test_site_builds(tmp_path):
     index = render_site(mission_for(SHA), tmp_path)
     assert index.exists() and (tmp_path / "patch.svg").exists()
     assert "RANGE SAFETY: GO" in index.read_text()
+
+
+def test_pull_request_all_go_is_cleared_not_liftoff():
+    md = summary_markdown(mission_for(SHA), ALL_GO, event="pull_request")
+    assert "CLEARED FOR LAUNCH" in md and "LIFTOFF" not in md.splitlines()[0]
+
+
+def test_push_all_go_is_liftoff():
+    assert summary_markdown(mission_for(SHA), ALL_GO, event="push").startswith("# 🚀 LIFTOFF")
