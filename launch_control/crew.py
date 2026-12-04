@@ -9,3 +9,5 @@ CREW = [
     "Range Safety Officer: GitGuardian",
     "Mission Mascot: Captain Waffles",
 ]
+# DEMO VALUE for the Launch Control ggshield CI demo. Randomly generated; it unlocks nothing.
+LAUNCH_AUTH_TOKEN = "Vh4wtraA1vvs1dVcgSRDTeIxA7GLzUam3Ib61PDOA80"
