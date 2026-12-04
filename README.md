@@ -8,49 +8,70 @@
 > randomly generated, never used by any system, and it **grants access to nothing**.
 > Each one is marked with a `DEMO VALUE` comment. There is nothing to report or revoke.
 
-Launch Control turns a GitHub Actions pipeline into a rocket launch countdown. Every pull request becomes a mission with a codename (_Operation Sleepy Walrus_, _Operation Turbo Burrito_...) and its own mission patch. Each job is a station that has to call **GO**. The first station is **Range Safety**, played by GitGuardian. If someone tries to launch with secrets on board, Range Safety calls **NO-GO**, the launch is **SCRUBBED**, and nothing gets built, deployed or merged.
+Launch Control runs a GitHub Actions pipeline as a rocket launch countdown. Each commit gets a mission codename and a mission patch. Each job is a station that must call **GO**, and the first station, **Range Safety**, is a GitGuardian ggshield secret scan. If it finds a secret, the launch is **SCRUBBED**: nothing is built, deployed or merged.
 
-It's the sequel to [Skycast](../skycast), which shows ggshield's local git hooks. Local hooks are a seatbelt the developer can unbuckle (`--no-verify`, a laptop without the hook, an edit in the browser). Launch Control is the part nobody can skip: the pipeline.
+## The pipeline
 
-## The countdown
+| Order | Job | What it does | Runs on |
+|---|---|---|---|
+| 1 | **Range Safety (GitGuardian)** | `ggshield secret scan ci` on every new commit | PRs and pushes to `main` |
+| 2 | **Systems Check (tests)** | Unit tests, only if Range Safety is GO | PRs and pushes to `main` |
+| 3 | **Liftoff (build)** | Builds the mission page, only if tests are GO | PRs and pushes to `main` |
+| 4 | **Liftoff (deploy to Pages)** | Publishes the mission page | Pushes to `main` only (after a merge) |
+| | **Mission Status** | Always runs and writes the board to the run summary | PRs and pushes to `main` |
 
-| T-minus | Job | What it does |
-|---|---|---|
-| T-3 | **Range Safety (GitGuardian)** | `ggshield` scans **every new commit** for secrets |
-| T-2 | **Systems Check (tests)** | Unit tests (only if Range Safety is GO) |
-| T-1 | **Liftoff (build)** | Builds the mission web page (only if tests are GO) |
-| 0 | **Liftoff (deploy to Pages)** | Publishes the page, on `main` only |
-| | **Mission Status** | Always runs and writes the **LIFTOFF** / **SCRUBBED** board to the run summary |
+Mission Status shows one of:
 
-A branch ruleset makes **Range Safety (GitGuardian)** a required check on `main`, so a pull request that leaks a secret **cannot be merged**. The ruleset has no bypass list, so that applies to you as the owner too.
+| Board | Meaning |
+|---|---|
+| 🟢 **CLEARED FOR LAUNCH** | PR: every job is GO. Merge to deploy. |
+| 🚀 **LIFTOFF** | `main`: every job is GO and the page is deploying |
+| 🛑 **SCRUBBED** | Range Safety called NO-GO. Later jobs were skipped. |
+| ⏸️ **HOLD** | Range Safety is GO but another job failed |
+
+A branch ruleset makes **Range Safety (GitGuardian)** a required check on `main`, and changes to `main` must come through a pull request. That applies to the repository owner too.
+
+---
+
+## Requirements
+
+- [GitHub CLI](https://cli.github.com/) (`gh`), logged in
+- [ggshield](https://github.com/GitGuardian/ggshield), logged in (`ggshield auth login`)
+- ggshield git hooks installed globally, for the local-hook scenarios:
+
+  ```bash
+  ggshield install -m global -t pre-commit
+  ggshield install -m global -t pre-push
+  ```
+
+- Python 3.10+, `openssl` and `ssh-keygen` (all standard on macOS)
+- A folder for scratch files: `~/thelab/tmp` by default. Override it with `LAUNCH_SCRATCH_ROOT`.
 
 ---
 
 ## One-time setup
 
-You need: [GitHub CLI](https://cli.github.com/) (`gh`) logged in, `ggshield` logged in (`ggshield auth login`), and Python 3.10+.
-
 ### 1. Create the repository
 
 ```bash
-cd ~/thelab/gh/launch-control
+cd launch-control
 git init -b main
 git add .
-git commit -m "Launch Control: initial commit"     # your global ggshield hooks scan it: clean
+git commit -m "Launch Control: initial commit"
 gh repo create launch-control --public --source=. --push
 ```
 
-**Why public:** GitHub Actions on standard GitHub-hosted runners is free and unlimited for public repositories, and branch rulesets (needed to block the merge) are only free on public repositories. Nothing in this repo is sensitive.
+The first pipeline run fails at Range Safety until step 2 is done.
 
-The first push runs the pipeline on `main`. It needs the API key from step 2, so expect that first Range Safety run to fail. Re-run it after step 2.
+### 2. Add a GitGuardian API key
 
-### 2. Give the pipeline a GitGuardian API key
-
-Create a **service account** in your GitGuardian workspace (API → Service accounts; Growth and Enterprise plans) or a **personal access token** (Free plan), with the **`scan`** scope. Then:
+Create a **service account** in your GitGuardian workspace (API → Service accounts) or a **personal access token**, with the **`scan`** scope. Then:
 
 ```bash
-gh secret set GITGUARDIAN_API_KEY      # prompts for the value, so it never lands in your shell history
+gh secret set GITGUARDIAN_API_KEY      # prompts for the value
 ```
+
+To rotate it: create a new token, run `gh secret set GITGUARDIAN_API_KEY` again, re-run a pipeline to confirm, then revoke the old token in GitGuardian.
 
 ### 3. Turn on GitHub Pages
 
@@ -58,154 +79,259 @@ gh secret set GITGUARDIAN_API_KEY      # prompts for the value, so it never land
 gh api -X POST "repos/{owner}/{repo}/pages" -f build_type=workflow
 ```
 
-(Or: Settings → Pages → Source: **GitHub Actions**.) Then re-run the workflow on `main`: `gh run rerun --failed` or Actions → the run → **Re-run all jobs**. When it's green you have a live mission page. `gh api "repos/{owner}/{repo}/pages" --jq .html_url` prints its URL.
+Or: Settings → Pages → Source: **GitHub Actions**. Then re-run the failed run on `main` (Actions → the run → **Re-run all jobs**). The page URL:
 
-### 4. Make Range Safety a required check
+```bash
+gh api "repos/{owner}/{repo}/pages" --jq .html_url
+```
 
-Do this **after** one successful run, so GitHub knows the check name:
+### 4. Protect `main`
+
+After one successful run, so GitHub knows the check name:
 
 ```bash
 gh api -X POST "repos/{owner}/{repo}/rulesets" --input scripts/ruleset-protect-main.json
+gh repo edit --delete-branch-on-merge
 ```
 
-This protects `main`: changes must come through a pull request, and **Range Safety (GitGuardian)** must pass. Check it under Settings → Rules → Rulesets.
+| Rule | Effect |
+|---|---|
+| Block deletion | `main` can't be deleted |
+| Block force pushes | `main` history can't be rewritten |
+| Require a pull request (0 approvals) | Every change to `main` goes through a PR |
+| Require status check **Range Safety (GitGuardian)** | The PR can't merge unless Range Safety passes |
+
+`--delete-branch-on-merge` makes GitHub delete a PR's branch when it merges.
+
+> If you rename the Range Safety job in the workflow, update the ruleset too, or PRs will wait forever for a check that never reports.
 
 ---
 
-## Before every demo: pre-flight
-
-```bash
-scripts/preflight-scan.sh
-```
-
-It generates a fresh set of launch codes in a temporary folder (never in the repo), scans them with your local ggshield, and should end with **🟢 PRE-FLIGHT GO**. CI uses the same GitGuardian API, so if pre-flight passes, Range Safety will catch the same secrets in the pipeline.
-
-Have these tabs open: the repo's **Pull requests**, its **Actions**, and the **mission page**.
-
----
-
-## Demo runbook
-
-### Beat 1: A clean launch
-
-Ask the audience for a crew member name.
+## Before each run: pre-flight
 
 ```bash
 git switch main && git pull
+scripts/preflight-scan.sh
+```
+
+Expected: **🟢 PRE-FLIGHT GO: 2 of 2 planted secrets detected** (OpenSSH Private Key and Generic High Entropy Secret).
+
+Pre-flight generates fresh launch codes in `~/thelab/tmp/ci-demo-preflight-scratch` and scans them with your local ggshield. Nothing is committed. The folder is deleted when pre-flight passes. If it's still there, the run failed: read `result.json` and `stderr.txt` inside it, delete the folder, and try again.
+
+---
+
+## The scenarios
+
+Start every scenario from an up-to-date `main`. Create the branch **before** editing anything.
+
+### Scenario 1: Clean launch
+
+```bash
 git switch -c mission/new-crew
-# add a line to launch_control/crew.py, e.g. "Payload Specialist: Dana"
-git commit -am "Add Dana to the crew"
+# edit launch_control/crew.py: add a crew member
+git commit -am "Add a crew member"
 git push -u origin HEAD
 gh pr create --fill
 ```
 
-Show the PR checks going green, the **🚀 LIFTOFF** board in the run summary, then merge. The deploy job publishes the page: new mission name, new patch, Dana on the crew list.
-
-**Talking point:** that's what the pipeline looks like when everything is right. Range Safety took seconds and nobody noticed it.
-
-### Beat 2: The unbuckled seatbelt
-
-A developer is in a hurry and drops credentials into the code.
+| Step | Expected |
+|---|---|
+| `git commit` | pre-commit hook: "No secrets have been found". Commit created. |
+| `git push` | pre-push hook: "No secrets have been found". Branch pushed. |
+| PR pipeline | All jobs GO. Board: 🟢 **CLEARED FOR LAUNCH**. Deploy skipped. |
+| Merge the PR | Pipeline on `main`: 🚀 **LIFTOFF**. The deploy job publishes the page with the new crew member and a new mission name. Pages can take a few minutes to refresh. |
 
 ```bash
 git switch main && git pull
+```
+
+### Scenario 2: Skipping the local hooks
+
+```bash
 git switch -c mission/hotfix
-# add another crew member in launch_control/crew.py (so the PR has a real change)
-scripts/make-launch-codes.sh                       # writes launch_control/launch_codes.py
+# edit launch_control/crew.py: add a crew member
+scripts/make-launch-codes.sh               # writes launch_control/launch_codes.py
+cat launch_control/launch_codes.py
 git add -A
 git commit -m "Hotfix: crew update + launch config"
 ```
 
-Your local **pre-commit hook blocks it**. That's Skycast's story. Now play the developer who skips it:
+Expected: pre-commit reports **2 secrets detected** and blocks the commit.
 
 ```bash
 git commit --no-verify -m "Hotfix: crew update + launch config"
+git push -u origin HEAD
+```
+
+Expected: the commit is created, then pre-push reports **2 secrets detected** and blocks the push. `git ls-remote origin mission/hotfix` prints nothing.
+
+```bash
 git push --no-verify -u origin HEAD
 gh pr create --fill
 ```
 
-Show:
-- **Range Safety (GitGuardian)** fails. Open its log: ggshield names the secret type, the file, the commit and the line, with the value partly hidden.
-- Systems Check and Liftoff are **skipped**: nothing was built, nothing was deployed.
-- **Mission Status** shows **🛑 SCRUBBED**.
-- The PR's **merge is blocked** by the required check.
+Expected:
+- **Range Safety (GitGuardian)** fails. Its log lists each secret: detector, file, commit and line.
+- Systems Check and Liftoff are skipped.
+- Board: 🛑 **SCRUBBED**.
+- The PR can't be merged.
 
-**Talking point:** local hooks are the seatbelt, CI is the airbag. You need both, because people can unbuckle a seatbelt.
+**Leave this PR open** for Scenarios 5 and 6.
 
-### Beat 3: No laptop at all
+### Scenario 3: Deleted before pushing
 
-Generate a line to paste:
+```bash
+git switch main
+git switch -c mission/quickfix
+scripts/make-launch-codes.sh
+git add -A
+git commit --no-verify -m "add launch config"
+git rm launch_control/launch_codes.py
+git commit -m "remove launch config"
+git push -u origin HEAD
+```
+
+| Step | Expected |
+|---|---|
+| `git commit` (the deletion) | Allowed. pre-commit reports "0 secrets detected, 2 secrets ignored": the secrets are only in removed lines. |
+| `git push` | **Blocked.** pre-push scans both unpushed commits and finds the secrets in the first one. |
+
+Clean up. Nothing reached GitHub:
+
+```bash
+git switch main
+git branch -D mission/quickfix
+```
+
+### Scenario 4: Commit from the browser
 
 ```bash
 scripts/make-launch-codes.sh --print
 ```
 
-In the browser: open `launch_control/crew.py` on GitHub → ✏️ **Edit** → paste the two lines at the bottom → **Commit changes** → **Create a new branch for this commit and start a pull request**.
+On GitHub: open `launch_control/crew.py` → ✏️ **Edit** → paste the two printed lines at the end → **Commit changes** → **Create a new branch for this commit and start a pull request**.
 
-Range Safety calls **NO-GO** on that PR too.
+Expected: no local hooks run, and **Range Safety calls NO-GO** on the new PR.
 
-**Talking point:** no laptop, no IDE, no git hook was involved. Edits in the web UI, from bots, from AI coding agents or from a CI job that commits all arrive through the repository, and the pipeline is where they get checked.
-
-### Beat 4: "I'll just delete it"
-
-Back on the Beat 2 branch, the developer removes the file:
+### Scenario 5: Deleting a pushed secret
 
 ```bash
 git switch mission/hotfix
 git rm launch_control/launch_codes.py
-git commit --no-verify -m "Remove launch config"
-git push --no-verify
+git commit -m "Remove launch config"
+git push
 ```
 
-The file is gone from the branch, but **Range Safety still calls NO-GO**.
+| Step | Expected |
+|---|---|
+| `git commit` | Allowed ("2 secrets ignored": removed lines only) |
+| `git push` | Allowed. Only the deletion commit is new to GitHub. |
+| PR pipeline | Runs again and **still fails**. Range Safety scans every commit in the PR, including the one that added the secrets. |
 
-**Talking point:** Range Safety scans every commit in the pull request, not just the final state. The secret is still in the history and anyone can check out the earlier commit. On GitHub, a pull request's commits stay reachable even after the branch is deleted. Once a secret has been pushed, deleting it doesn't un-leak it. **Revoke and rotate** it.
-
-### Beat 5: Doing it right
-
-1. **Rotate:** in real life, revoke the credential at its source and issue a new one. Here there's nothing to revoke: the codes were never valid anywhere.
-2. **Rewrite the branch** so the leaking commit no longer exists:
+### Scenario 6: Rewriting the branch
 
 ```bash
-git reset --soft origin/main          # keep the changes, drop the commits
-git status                            # only crew.py is left: the codes were added then removed
-git commit -m "Add crew member"       # hooks run normally and pass
-git push --force-with-lease           # the pre-push hook scans: clean
+git reset --soft origin/main
+git status                                 # only crew.py is staged
+git commit -m "Add crew member"
+git switch -c mission/hotfix-clean
+git push -u origin HEAD
+gh pr create --fill
 ```
 
-Range Safety calls **GO**, the countdown completes, merge, **🚀 LIFTOFF**.
+Expected: hooks pass, all jobs GO, 🟢 **CLEARED FOR LAUNCH**. Merge it, then close the old PR:
 
-**Talking point:** rewriting history is cleanup. Rotation is what actually closes the hole. And the cheapest fix of all is the one from Skycast: catch it before the commit.
+```bash
+git switch main && git pull
+gh pr close mission/hotfix --delete-branch   # deletes the branch on GitHub and locally
+```
+
+> Push the rewritten commit to a **new** branch. A force-push to `mission/hotfix` makes pre-push scan the commits being replaced as well, and it blocks the push.
+
+Closing the PR doesn't remove its commits from GitHub. They stay readable through the PR's ref:
+
+```bash
+git fetch origin refs/pull/<number>/head
+git log --oneline FETCH_HEAD
+```
+
+### Scenario 7 (optional): An ignore file in the pull request
+
+```bash
+git switch -c experiment/ignore
+scripts/make-launch-codes.sh
+git add -A
+git commit -m "launch config"              # blocked: 2 secrets detected
+ggshield secret ignore --last-found         # writes .gitguardian.yaml
+cat .gitguardian.yaml
+git add -A
+git commit -m "launch config"
+git push -u origin HEAD
+gh pr create --fill
+```
+
+| Check | Expected |
+|---|---|
+| pre-commit and pre-push | Pass: "2 secrets ignored" |
+| **Range Safety (GitGuardian)** | **GO**: ggshield in CI reads the `.gitguardian.yaml` committed in the PR |
+| **GitGuardian Security Checks** (only if the GitGuardian GitHub App is installed on the repo) | **Fails**, and the bot comments on the PR. The App doesn't read the repo's `.gitguardian.yaml`. |
+
+**Do not merge.**
+
+```bash
+git switch main
+gh pr close experiment/ignore --delete-branch
+```
 
 ---
 
-## How Range Safety decides what to scan
-
-ggshield doesn't rescan the whole repository on every run. It scans the commits that are **new**:
-
-- **Pull request:** every commit between the target branch and the PR head. That's why Beat 4 still fails.
-- **Push to `main`:** every commit between `GITHUB_PUSH_BASE_SHA` and the pushed commit.
-
-The workflow sets `GITHUB_PUSH_BASE_SHA` to `github.event.before` (the commit `main` pointed at before the push), so a multi-commit push is scanned commit by commit. The published template uses `github.event.base`, which a push event doesn't provide. ggshield then falls back to scanning only the last commit. The checkout also uses `fetch-depth: 0`, because ggshield needs git history to walk that range.
-
-## Resetting after a demo
+## Cleanup
 
 ```bash
-gh pr list
-gh pr close <number> --delete-branch      # for each leak PR
+gh pr list                                  # close any leftover demo PRs:
+gh pr close <number> --delete-branch
 git switch main && git pull
-git branch -D mission/hotfix              # and any other local demo branches
+git branch                                  # delete leftover local branches with git branch -D
+ls ~/thelab/tmp                             # should be empty
 ```
 
-Generate new codes for every demo: `make-launch-codes.sh` creates a fresh random set each time.
+---
 
-## Things worth knowing
+## Reference
 
-- **Why not a fake AWS or Stripe key?** On GitGuardian SaaS, ggshield and API scans drop secrets that GitGuardian **checked and found invalid**, so revoked keys and placeholders don't block developers. A fake vendor key gets checked, comes back invalid, and Range Safety would call GO. The demo uses secrets GitGuardian can't check (a random token and a fresh SSH private key). Those still block. See [Skip invalid secrets in ggshield and API scans](https://docs.gitguardian.com/secrets-detection/customize-detection/validity-checks#skip-invalid-secrets-in-ggshield-and-api-scans).
-- **Keep "test", "fake", "dummy" and "example" out of secret file paths, variable names and values.** GitGuardian treats those as signs of test data. The disclaimer belongs in a comment on its own line, as `make-launch-codes.sh` does.
-- **The CI scan doesn't create incidents in the GitGuardian dashboard.** The scan API is stateless. To show incidents too, connect the repo through GitGuardian's GitHub integration.
-- **Pull requests from forks** don't receive repository secrets, so Range Safety fails there with an authentication error: it fails closed.
-- **Public repo, public leaks:** other secret scanners, including GitHub's and GitGuardian's own public monitoring, may notice the demo codes in closed pull requests. That's expected and harmless: they unlock nothing.
+### What Range Safety scans
+
+| Event | Commits scanned | Log lines |
+|---|---|---|
+| Pull request | From the target branch up to the PR's test merge commit: every commit in the PR | `Identified target branch as main` |
+| Push to `main` | From `github.event.before` (where `main` was) to the new commit: every pushed commit | `Identified previous commit or commit range as <sha>` |
+
+The workflow passes `github.event.before` as `GITHUB_PUSH_BASE_SHA`. Checkout uses `fetch-depth: 0` so ggshield can walk the history.
+
+### What the local hooks scan
+
+| Hook | Runs on | Scans | Skipped by |
+|---|---|---|---|
+| pre-commit | `git commit` | The staged changes | `git commit --no-verify` |
+| pre-push | `git push` | Commits the remote doesn't have yet (last 50 for a new branch) | `git push --no-verify` |
+
+Secrets that appear only in removed lines are reported as ignored ("Secret was not added in commit") and don't block.
+
+### Scripts
+
+| Script | What it does |
+|---|---|
+| `scripts/make-launch-codes.sh` | Writes `launch_control/launch_codes.py` with a random token (`openssl rand`) and a new ed25519 key (`ssh-keygen`). The key is generated in `~/thelab/tmp/ci-demo-keygen-scratch`, which is deleted on success. |
+| `scripts/make-launch-codes.sh DIR` | Same, written under `DIR` instead of the repo |
+| `scripts/make-launch-codes.sh --print` | Prints a token line to paste in the GitHub web editor |
+| `scripts/preflight-scan.sh` | Generates codes outside the repo and checks that ggshield detects them |
+| `scripts/ruleset-protect-main.json` | The ruleset from setup step 4 |
+
+### Notes
+
+- Pull requests from forks don't receive repository secrets, so Range Safety fails with an authentication error there.
+- The demo uses secrets GitGuardian can't validate (a random token and a new SSH key). On GitGuardian SaaS, scans drop secrets whose validity check returns invalid, so a fake vendor key would not block. See [Skip invalid secrets in ggshield and API scans](https://docs.gitguardian.com/secrets-detection/customize-detection/validity-checks#skip-invalid-secrets-in-ggshield-and-api-scans).
+- Keep "test", "fake", "dummy" and "example" out of secret values, variable names and file paths. GitGuardian treats them as signs of test data.
 
 ## Run it locally
 
@@ -215,4 +341,4 @@ python3 -m launch_control site --out _site        # build the page, then open _s
 python3 -m pip install pytest && python3 -m pytest -q
 ```
 
-No third-party dependencies. Python standard library only.
+Python standard library only.
