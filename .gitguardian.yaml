@@ -1,0 +1,7 @@
+secret:
+  ignored_matches:
+  - match: 8a14dd2fb86ae69973304aff6f433aafd8b7136383f930d69600ead61728ddd8
+    name: OpenSSH Private Key - commit://staged/launch_control/launch_codes.py
+  - match: 4bdb65ee1d7e5ce3bfeedc4e1ea806cbffc511624be1d98fbd6a22a4579beea6
+    name: Generic High Entropy Secret - commit://staged/launch_control/launch_codes.py
+version: 2
