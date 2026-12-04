@@ -5,7 +5,7 @@ open a pull request, and watch it fly.
 """
 
 CREW = [
-    "Flight Director: Beau",
+    "Flight Director: Owly"
     "Range Safety Officer: GitGuardian",
     "Mission Mascot: Captain Waffles",
 ]
