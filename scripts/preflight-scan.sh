@@ -16,8 +16,10 @@ mkdir -p "$WORK/pad"
 "$ROOT/scripts/make-launch-codes.sh" "$WORK/pad" >/dev/null
 
 echo "🛰️  Scanning a fresh set of launch codes with ggshield $(ggshield --version | awk '{print $NF}')..."
+# Run ggshield from inside the temp folder: ggshield writes a .cache_ggshield file in the
+# current directory, and it belongs in the throwaway folder, not in the repo.
 set +e
-ggshield secret scan path -r -y --json "$WORK/pad" > "$WORK/result.json" 2> "$WORK/stderr.txt"
+(cd "$WORK" && ggshield secret scan path -r -y --json pad > result.json 2> stderr.txt)
 rc=$?
 set -e
 

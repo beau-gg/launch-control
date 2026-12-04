@@ -57,9 +57,10 @@ def summary_markdown(mission: Mission, results: dict[str, str]) -> str:
 
     if verdict == "SCRUBBED":
         lines += [
-            "> **Range Safety called NO-GO: GitGuardian found a secret in this change.**",
-            "> Nothing was built or deployed. Open the **Range Safety (GitGuardian)** job log",
-            "> to see which secret, in which file and commit.",
+            "> **Range Safety called NO-GO.** Nothing was built or deployed.",
+            "> Open the **Range Safety (GitGuardian)** job log: ggshield lists each secret it found,",
+            "> with its type, file, commit and line. If the log shows an authentication or API error",
+            "> instead, the scan could not run, and the pipeline failed closed.",
             ">",
             "> Removing the secret in a new commit is not enough: it is still in the git history,",
             "> and Range Safety scans every commit in the pull request. Rotate the secret, then",

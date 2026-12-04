@@ -33,8 +33,17 @@ TARGET="${1:-$ROOT}"
 OUT="$TARGET/launch_control/launch_codes.py"
 mkdir -p "$(dirname "$OUT")"
 
-KEYDIR="$(mktemp -d "${TMPDIR:-/tmp}/launch-codes.XXXXXX")"
-trap 'rm -rf "$KEYDIR"' EXIT
+# ssh-keygen can only write a private key to a file, so it gets a scratch folder.
+# The folder is deleted only after launch_codes.py has been written. If anything fails
+# on the way, it stays behind on purpose: finding it tells you a run went wrong.
+SCRATCH_ROOT="${LAUNCH_SCRATCH_ROOT:-$HOME/thelab/tmp}"
+KEYDIR="$SCRATCH_ROOT/ci-demo-keygen-scratch"
+if [[ -e "$KEYDIR" ]]; then
+  echo "⚠️  $KEYDIR already exists: an earlier run did not finish cleanly." >&2
+  echo "   Look inside, delete the folder, then run this script again." >&2
+  exit 1
+fi
+mkdir -p "$KEYDIR"
 ssh-keygen -q -t ed25519 -N "" -C "range-officer@launch-control" -f "$KEYDIR/key"
 
 {
@@ -53,4 +62,5 @@ ssh-keygen -q -t ed25519 -N "" -C "range-officer@launch-control" -f "$KEYDIR/key
   echo '"""'
 } > "$OUT"
 
+rm -rf "$KEYDIR"
 echo "Wrote fresh launch codes to $OUT"
