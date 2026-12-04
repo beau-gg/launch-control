@@ -10,14 +10,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 command -v ggshield >/dev/null || { echo "ggshield is not installed (brew install ggshield)"; exit 2; }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/launch-preflight.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+# Same rule as make-launch-codes.sh: a fixed scratch folder under ~/thelab/tmp, deleted
+# only when the pre-flight passes. If it is still there, a run failed: look inside.
+SCRATCH_ROOT="${LAUNCH_SCRATCH_ROOT:-$HOME/thelab/tmp}"
+WORK="$SCRATCH_ROOT/ci-demo-preflight-scratch"
+if [[ -e "$WORK" ]]; then
+  echo "⚠️  $WORK already exists: an earlier pre-flight did not finish cleanly." >&2
+  echo "   Look inside (result.json and stderr.txt explain what happened), delete it, then run again." >&2
+  exit 1
+fi
 mkdir -p "$WORK/pad"
 "$ROOT/scripts/make-launch-codes.sh" "$WORK/pad" >/dev/null
 
 echo "🛰️  Scanning a fresh set of launch codes with ggshield $(ggshield --version | awk '{print $NF}')..."
+# Run ggshield from inside the temp folder: ggshield writes a .cache_ggshield file in the
+# current directory, and it belongs in the throwaway folder, not in the repo.
 set +e
-ggshield secret scan path -r -y --json "$WORK/pad" > "$WORK/result.json" 2> "$WORK/stderr.txt"
+(cd "$WORK" && ggshield secret scan path -r -y --json pad > result.json 2> stderr.txt)
 rc=$?
 set -e
 
@@ -47,4 +56,7 @@ if len(found) >= expected:
     print(f"🟢 PRE-FLIGHT GO: {len(found)} of {expected} planted secrets detected. Range Safety will call NO-GO on a leak.")
 else:
     print(f"🟠 PARTIAL: {len(found)} of {expected} planted secrets detected. The demo still works, but note which detector was missed before you go live.")
+    sys.exit(1)
 EOF
+
+rm -rf "$WORK"
