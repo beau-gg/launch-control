@@ -1,0 +1,13 @@
+[project]
+name = "launch-control"
+version = "1.0.0"
+description = "GitGuardian ggshield CI demo: a launch countdown where secret scanning is Range Safety"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

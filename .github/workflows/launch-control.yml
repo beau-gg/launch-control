@@ -1,0 +1,125 @@
+# Launch Control: a GitGuardian ggshield CI demo.
+#
+# The pipeline is a launch countdown. Each job is a station that must call GO:
+#
+#   T-3 Range Safety (GitGuardian)  ggshield scans every new commit for secrets
+#   T-2 Systems Check               unit tests
+#   T-1 Liftoff                     build the mission page; deploy it to Pages on main
+#       Mission Status              always runs; writes the LIFTOFF / SCRUBBED board
+#
+# If Range Safety finds a secret, it calls NO-GO and every later station stands
+# down, so nothing is built or deployed. A branch ruleset makes
+# "Range Safety (GitGuardian)" a required check, so the pull request cannot merge.
+
+name: Launch Control
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege by default; only the deploy job gets more.
+permissions:
+  contents: read
+
+concurrency:
+  group: launch-control-${{ github.ref }}
+  # Cancel superseded PR runs, but never cancel a deploy to main halfway.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  range-safety:
+    name: Range Safety (GitGuardian)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # ggshield works out which commits are new by walking git history.
+          # A shallow clone (the default, depth 1) would hide all but the last commit.
+          fetch-depth: 0
+
+      - name: Scan every new commit for secrets
+        uses: GitGuardian/ggshield-action@v1.57.0
+        env:
+          GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
+          # On pull_request, ggshield scans <base branch>..<PR head>, i.e. every commit in the PR.
+          # On push, ggshield scans GITHUB_PUSH_BASE_SHA..GITHUB_SHA. The published template
+          # sets this from github.event.base, which a push event does not carry, and ggshield
+          # then scans only the last commit. github.event.before is the commit the branch
+          # pointed at before this push, so every pushed commit is scanned.
+          GITHUB_PUSH_BASE_SHA: ${{ github.event.before }}
+          # Fallback when there is no usable "before" commit (e.g. a brand new branch).
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+  systems-check:
+    name: Systems Check (tests)
+    needs: range-safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Run unit tests
+        run: |
+          python -m pip install --quiet pytest
+          python -m pytest -q
+
+  liftoff:
+    name: Liftoff (build)
+    needs: systems-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build the mission page
+        run: python -m launch_control site --out _site
+      - name: Package it for GitHub Pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: Liftoff (deploy to Pages)
+    needs: liftoff
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+  mission-status:
+    name: Mission Status
+    needs: [range-safety, systems-check, liftoff]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Write the mission board
+        env:
+          RANGE_SAFETY: ${{ needs.range-safety.result }}
+          SYSTEMS_CHECK: ${{ needs.systems-check.result }}
+          LIFTOFF: ${{ needs.liftoff.result }}
+        run: |
+          python -m launch_control summary \
+            --range-safety "$RANGE_SAFETY" \
+            --systems-check "$SYSTEMS_CHECK" \
+            --liftoff "$LIFTOFF" >> "$GITHUB_STEP_SUMMARY"
